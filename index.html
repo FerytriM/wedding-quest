@@ -126,4 +126,345 @@ let equipped=Object.values(pet.equipped||{}).filter(Boolean).map(itemById).filte
 document.getElementById('petXpWallet').textContent=state.xp+' EXP tersedia';document.getElementById('petShop').innerHTML=PET_ITEMS.map(i=>{let owned=pet.owned.includes(i.id);return `<div class="petitem"><div class="itememoji">${i.emoji}</div><b>${i.name}</b><small>${i.desc}</small><div class="chip">${i.cost} EXP</div><button class="${owned?'secondary':'gold'}" onclick="buyPetItem('${i.id}')">${owned?'Pakai / lepas':'Tukar EXP'}</button></div>`}).join('');document.getElementById('petInventory').innerHTML=pet.owned.length?pet.owned.map(id=>{let i=itemById(id);if(!i)return'';let active=pet.equipped[i.slot]===id;return `<div class="petitem"><div class="itememoji">${i.emoji}</div><b>${i.name}</b><small>${active?'Sedang dipakai':'Ada di koleksi'}</small><button class="${active?'secondary':'gold'}" onclick="equipPetItem('${id}')">${active?'Lepas item':'Pasang item'}</button></div>`}).join(''):'<div class="empty">Belum ada item. Selesaikan quest untuk mengumpulkan EXP dan buka aksesoris pertama Nailong.</div>';}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 document.getElementById('resetBtn').onclick=()=>{if(confirm('Reset semua data demo di browser ini?')){localStorage.removeItem(KEY);load();save();toast('Demo direset')}};document.getElementById('expDate').value=today();load();render();
-</script></body></html>
+
+</script>
+
+<script type="module">
+(async function () {
+  const { createClient } = await import(
+    'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'
+  );
+
+  const db = createClient(
+    'https://smsbbfxnteugieafkrrp.supabase.co',
+    'sb_publishable_InCtgM1ruCOaUSLholV8GQ_zMo7c59V'
+  );
+
+  const PRIVATE = [
+    'salary','allocation','allocations','budgets',
+    'financeMonth','expenses','goals'
+  ];
+
+  const SHARED = [
+    'pet','target','room','balance','xp','totalXp',
+    'contributions','chat','claimed','questSecret','questPremium'
+  ];
+
+  let user = null;
+  let coupleId = null;
+  let channel = null;
+  let saving = Promise.resolve();
+  let cloudReady = false;
+
+  const $ = id => document.getElementById(id);
+
+  function pick(keys) {
+    return Object.fromEntries(keys.map(k => [k, state[k]]));
+  }
+
+  function merge(data) {
+    Object.assign(state, data || {});
+  }
+
+  function panel(html) {
+    let el = $('wqCloudPanel');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'wqCloudPanel';
+      document.body.appendChild(el);
+    }
+    el.innerHTML = html;
+    el.style.cssText =
+      'position:fixed;inset:0;z-index:99999;background:#fffbea;' +
+      'display:grid;place-items:center;padding:18px;overflow:auto';
+  }
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #wqCloudPanel .cloud-card {
+      width:min(440px,100%);background:#fffef7;
+      border:1px solid #f1e6b9;border-radius:22px;
+      padding:24px;box-shadow:0 10px 30px #806a2512;
+      color:#4b3c1b
+    }
+    #wqCloudPanel input {
+      width:100%;padding:12px;margin:7px 0 12px;
+      border:1px solid #f1e6b9;border-radius:12px;
+      box-sizing:border-box;font:inherit
+    }
+    #wqCloudPanel button {margin:4px 3px 4px 0}
+    #wqCloudPanel .cloud-msg {
+      font-size:13px;color:#806a25;white-space:pre-wrap
+    }
+  `;
+  document.head.appendChild(style);
+
+  function message(t) {
+    const el = $('cloudMessage');
+    if (el) el.textContent = t;
+  }
+
+  function authScreen() {
+    cloudReady = false;
+    panel(`
+      <div class="cloud-card">
+        <div style="font-size:32px">💍</div>
+        <h2>Wedding Quest</h2>
+        <p>Login untuk menyimpan perjalanan kalian secara online.</p>
+        <label>Email</label>
+        <input id="cloudEmail" type="email" placeholder="Email kamu">
+        <label>Password</label>
+        <input id="cloudPassword" type="password" placeholder="Minimal 6 karakter">
+        <button id="cloudLogin">Login</button>
+        <button id="cloudRegister" class="secondary">Daftar akun</button>
+        <p id="cloudMessage" class="cloud-msg"></p>
+        <p class="smallnote">Data keuangan pribadi dipisahkan dari data bersama.</p>
+      </div>
+    `);
+
+    $('cloudLogin').onclick = async () => {
+      const email = $('cloudEmail').value.trim();
+      const password = $('cloudPassword').value;
+      if (!email || !password) return message('Isi email dan password.');
+
+      const { error } = await db.auth.signInWithPassword({
+        email, password
+      });
+      if (error) return message(error.message);
+    };
+
+    $('cloudRegister').onclick = async () => {
+      const email = $('cloudEmail').value.trim();
+      const password = $('cloudPassword').value;
+      if (!email || password.length < 6)
+        return message('Isi email dan password minimal 6 karakter.');
+
+      const { data, error } = await db.auth.signUp({
+        email, password
+      });
+
+      if (error) return message(error.message);
+
+      if (!data.session)
+        return message('Pendaftaran berhasil. Cek email untuk verifikasi, lalu login.');
+
+      message('Akun berhasil dibuat.');
+    };
+  }
+
+  function roomScreen() {
+    panel(`
+      <div class="cloud-card">
+        <div style="font-size:32px">💛</div>
+        <h2>Wedding Room</h2>
+        <p>Buat ruang bersama atau gabung menggunakan kode undangan pasangan.</p>
+        <button id="cloudCreate">Buat Wedding Room</button>
+        <hr style="border:0;border-top:1px solid #f1e6b9;margin:18px 0">
+        <label>Kode undangan</label>
+        <input id="cloudInvite" placeholder="Masukkan kode undangan">
+        <button id="cloudJoin" class="secondary">Gabung Room</button>
+        <p id="cloudMessage" class="cloud-msg"></p>
+        <button id="cloudLogout" class="secondary">Logout</button>
+      </div>
+    `);
+
+    $('cloudCreate').onclick = async () => {
+      message('Membuat Wedding Room...');
+      const { error } = await db.rpc('create_wedding_room', {
+        room_name: 'Our Little Home'
+      });
+      if (error) return message(error.message);
+      await findRoom();
+    };
+
+    $('cloudJoin').onclick = async () => {
+      const code = $('cloudInvite').value.trim();
+      if (!code) return message('Masukkan kode undangan.');
+
+      message('Menghubungkan ke Wedding Room...');
+      const { error } = await db.rpc('join_wedding_room', {
+        code
+      });
+      if (error) return message(error.message);
+      await findRoom();
+    };
+
+    $('cloudLogout').onclick = () => db.auth.signOut();
+  }
+
+  async function findRoom() {
+    const { data, error } = await db
+      .from('couple_members')
+      .select('couple_id')
+      .eq('user_id', user.id)
+      .maybeSingle();
+
+    if (error) return message(error.message);
+    if (!data) return roomScreen();
+
+    coupleId = data.couple_id;
+    await loadCloud();
+  }
+
+  async function loadCloud() {
+    const [roomResult, financeResult, sharedResult] =
+      await Promise.all([
+        db.from('couples')
+          .select('id,room_name,invite_code')
+          .eq('id', coupleId).single(),
+
+        db.from('personal_finances')
+          .select('finance_data')
+          .eq('user_id', user.id).maybeSingle(),
+
+        db.from('couple_state')
+          .select('shared_data')
+          .eq('couple_id', coupleId).maybeSingle()
+      ]);
+
+    if (roomResult.error) return panel(
+      `<div class="cloud-card"><h2>Gagal membuka room</h2><p>${roomResult.error.message}</p></div>`
+    );
+
+    if (financeResult.error) return panel(
+      `<div class="cloud-card"><h2>Gagal membaca keuangan</h2><p>${financeResult.error.message}</p></div>`
+    );
+
+    if (sharedResult.error) return panel(
+      `<div class="cloud-card"><h2>Gagal membaca data bersama</h2><p>${sharedResult.error.message}</p></div>`
+    );
+
+    // Data pribadi hanya milik akun yang sedang login.
+    if (financeResult.data?.finance_data) {
+      merge(financeResult.data.finance_data);
+    }
+
+    // Data bersama dibaca dari Wedding Room.
+    if (sharedResult.data?.shared_data) {
+      merge(sharedResult.data.shared_data);
+    } else {
+      const { error } = await db.from('couple_state').insert({
+        couple_id: coupleId,
+        shared_data: pick(SHARED)
+      });
+      if (error) return panel(
+        `<div class="cloud-card"><h2>Gagal membuat data room</h2><p>${error.message}</p></div>`
+      );
+    }
+
+    state.room = roomResult.data.room_name || state.room;
+    cloudReady = true;
+
+    localStorage.setItem(KEY, JSON.stringify(state));
+    render();
+
+    $('wqCloudPanel')?.remove();
+
+    if (roomResult.data.invite_code) {
+      toast('Kode undangan: ' + roomResult.data.invite_code);
+      setTimeout(() => {
+        alert('Kode undangan Wedding Room:\n' +
+          roomResult.data.invite_code);
+      }, 500);
+    }
+
+    subscribeRoom();
+  }
+
+  function persist() {
+    if (!user || !coupleId || !cloudReady) return;
+
+    const privateSnapshot = pick(PRIVATE);
+    const sharedSnapshot = pick(SHARED);
+
+    saving = saving.then(async () => {
+      const [a, b] = await Promise.all([
+        db.from('personal_finances').upsert({
+          user_id: user.id,
+          finance_data: privateSnapshot
+        }, { onConflict: 'user_id' }),
+
+        db.from('couple_state').upsert({
+          couple_id: coupleId,
+          shared_data: sharedSnapshot,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'couple_id' })
+      ]);
+
+      if (a.error || b.error) {
+        console.error(a.error || b.error);
+        toast('Ada masalah menyimpan data online.');
+      }
+    }).catch(err => {
+      console.error(err);
+      toast('Gagal menyimpan data online.');
+    });
+  }
+
+  // Menggantikan fungsi save lama tanpa mengubah fitur-fitur UI.
+  window.save = function () {
+    localStorage.setItem(KEY, JSON.stringify(state));
+    render();
+    persist();
+  };
+
+  function subscribeRoom() {
+    if (channel) db.removeChannel(channel);
+
+    channel = db.channel('wedding-room-' + coupleId)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'couple_state',
+        filter: 'couple_id=eq.' + coupleId
+      }, payload => {
+        if (!payload.new?.shared_data) return;
+        merge(payload.new.shared_data);
+        localStorage.setItem(KEY, JSON.stringify(state));
+        render();
+      })
+      .subscribe();
+  }
+
+  db.auth.onAuthStateChange(async (_event, session) => {
+    user = session?.user || null;
+    coupleId = null;
+    cloudReady = false;
+
+    if (!user) {
+      if (channel) db.removeChannel(channel);
+      channel = null;
+      authScreen();
+      return;
+    }
+
+    panel(`
+      <div class="cloud-card">
+        <h2>💛 Menghubungkan Wedding Quest</h2>
+        <p id="cloudMessage">Memeriksa akun dan Wedding Room...</p>
+      </div>
+    `);
+
+    await findRoom();
+  });
+
+  const { data: sessionData } = await db.auth.getSession();
+
+  if (sessionData.session) {
+    user = sessionData.session.user;
+    panel(`
+      <div class="cloud-card">
+        <h2>💛 Menghubungkan Wedding Quest</h2>
+        <p>Memuat data akun...</p>
+      </div>
+    `);
+    await findRoom();
+  } else {
+    authScreen();
+  }
+})();
+</script>
+
+</body>
+</html>
+
